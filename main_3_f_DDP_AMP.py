@@ -6,23 +6,20 @@ Launch with torchrun. Select a config via --env ENV1 or ENV2.
 Optional flags: --debug_using_small_data, --resume_from_checkpoint, --not_using_sql.
 """
 
+import argparse
+
 from CFG_2 import MetricSetting
 
-# Default seed. seed_generator starts at 0. A non-default seed makes seed_generator start from that value.
-# Used by set_seed, torch.manual_seed, and DistributedSampler. seed_generator is seeded separately.
-SEED: int = 42
-import argparse
+
 def parse_args():
-    """解析命令行参数"""
+    """解析命令行参数。"""
     parser = argparse.ArgumentParser()
-    
     parser.add_argument('--env', type=str, help='ENV1 or ENV2.')
     parser.add_argument('--debug_using_small_data', action='store_true', help='Whether to use small data for debugging.')
     parser.add_argument('--resume_from_checkpoint', action='store_true', help='Whether to resume from checkpoint.')
     parser.add_argument('--not_using_sql', action='store_true', help='Whether to not use sql.')
+    return parser.parse_args()
 
-    args = parser.parse_args()
-    return args
 
 args = parse_args()
 if args.env == "ENV1":
@@ -34,15 +31,14 @@ else:
 
 METRIC_SETTING = CFG.METRIC_SETTING
 MODEL_SETTING = CFG.MODEL_SETTING
-
 DEBUG_USING_SMALL_DATA = args.debug_using_small_data
-
 RESUME_FROM_CHECKPOINT = args.resume_from_checkpoint
-
 USING_SQL = not args.not_using_sql
-
-"""设置reader server地址"""
 READER_SERVER_URLS = CFG.reader_server_urls
+
+# Default seed. seed_generator starts at 0. A non-default seed makes seed_generator start from that value.
+# Used by set_seed, torch.manual_seed, and DistributedSampler. seed_generator is seeded separately.
+SEED: int = 42
 
 
 import torch
@@ -85,7 +81,7 @@ if USING_SQL:
 import re
 
 
-# ------ ------ self constructed ------ ------
+# Local project imports
 if MODEL_SETTING == "gte":
     from src.models import MyModel_GTE as MyModel
 elif MODEL_SETTING == "jina":
@@ -127,7 +123,7 @@ from utils import (
     compute_single_case_logits,
     sort_rerank_result_and_get_action_passages,
 
-    # for PPO
+    # PPO helpers
     freeze_model,
     get_action_log_prob,
     compute_kl_div_estimation,
@@ -172,7 +168,7 @@ if METRIC_SETTING in {MetricSetting.MULTIHOPQA, MetricSetting.MUSIQUE}:
 elif METRIC_SETTING in {MetricSetting.ELI5}:
     from utils import RougeMetric
 elif METRIC_SETTING in {MetricSetting.ASQA}:
-    if USING_ROUGE_F1_AND_BERTSCORE == True:
+    if USING_ROUGE_F1_AND_BERTSCORE:
         from utils import RougeMetric
 elif METRIC_SETTING == MetricSetting.AMBIGNQ:
     from utils import compute_episode_rewards_for_multi_answers
@@ -181,7 +177,7 @@ else:
 
 
 if METRIC_SETTING == MetricSetting.ASQA:
-    if USING_ROUGE_F1_AND_BERTSCORE == True:
+    if USING_ROUGE_F1_AND_BERTSCORE:
         if not hasattr(CFG, 'bertscore_server_url'):
             raise ValueError("You set METRIC_SETTING to MetricSetting.ASQA, then CFG.bertscore_server_url must be set.")
         from utils import send_to_compute_bertscores
@@ -207,7 +203,7 @@ USE_SAVED_REFERENCE_MODEL_METRIC_RESULTS: bool = False
 
 
 
-"""------ reader服务器设置 ------"""
+# Reader LLM clients
 clients = [
     OpenAI(
         api_key="EMPTY",
@@ -217,7 +213,7 @@ clients = [
 ]
 
 
-"""------ 数据库连接参数 ------"""
+# Database connection
 if USING_SQL:
     from CFG_2 import SQL_CFG
     SQL_DB_PARAMS = SQL_CFG.SQL_DB_PARAMS
@@ -347,7 +343,7 @@ get_episode_v_responses_with_rank_check.__doc__ = (
 
 
 def set_save_path(epoch: int, global_step: int = None) -> str:
-    if global_step == None:
+    if global_step is None:
         save_path = f"{CFG.save_path}{epoch+1}epoch"
     else:
         save_path = f"{CFG.save_path}{epoch+1}epoch_step_{global_step}"
@@ -365,7 +361,7 @@ def save_special_model(
     
     # 设置路径
     save_path = set_save_path(epoch, global_step)
-    if global_step == None:
+    if global_step is None:
         info_str = f"Saved checkpoint at epoch {epoch+1}."
     else:
         info_str = f"Saved checkpoint at epoch {epoch+1}, step {global_step}."
@@ -405,7 +401,7 @@ def save_model(
     
     # 设置路径
     save_path = set_save_path(epoch, global_step)
-    if global_step == None:
+    if global_step is None:
         info_str = f"Saved checkpoint at epoch {epoch+1}."
     else:
         info_str = f"Saved checkpoint at epoch {epoch+1}, step {global_step}."
@@ -599,7 +595,7 @@ def train(rank: int, local_rank: int, world_size: int):
     print_with_rank_check(f'self_gpu_type: {self_gpu_type}', flush=True)
 
 
-    """初始化tokenizer"""
+    # 初始化 tokenizer
     if MODEL_SETTING not in {"qwen3_reranker"}:
         tokenizer: PreTrainedTokenizerBase = AutoTokenizer.from_pretrained(CFG.model_path, use_fast=True)
     else:
@@ -609,7 +605,7 @@ def train(rank: int, local_rank: int, world_size: int):
             padding_side='left',
         )
 
-    """------ 加载 actor 模型并用DDP包装 ------"""
+    # 加载 actor 模型并用 DDP 包装
     load_path = CFG.model_path if not RESUME_FROM_CHECKPOINT else CFG.resume_checkpoint_path
     if MODEL_SETTING not in {"qwen3_reranker"}:
         model = MyModel(model_path=load_path, device=self_device)
@@ -639,7 +635,7 @@ def train(rank: int, local_rank: int, world_size: int):
     print_with_rank_check(f'Actor model created and wrapped in DDP. self_dtype: {self_dtype}', flush=True)
 
 
-    """------ 加载 reference 模型并冻结参数 ------"""
+    # 加载 reference 模型并冻结参数
     reference_load_path = CFG.model_path if not RESUME_FROM_CHECKPOINT else CFG.resume_reference_model_path
     if MODEL_SETTING not in {"qwen3_reranker"}:
         reference_model = MyModel(model_path=reference_load_path, device=self_device)
@@ -816,7 +812,7 @@ def train(rank: int, local_rank: int, world_size: int):
     if METRIC_SETTING in {MetricSetting.ELI5}:
         rouge_metric = RougeMetric()
     elif METRIC_SETTING in {MetricSetting.ASQA}:
-        if USING_ROUGE_F1_AND_BERTSCORE == True:
+        if USING_ROUGE_F1_AND_BERTSCORE:
             rouge_metric = RougeMetric()
         else:
             judge_model_tokenzier: PreTrainedTokenizerBase = AutoTokenizer.from_pretrained(CFG.judge_model_path)
@@ -933,15 +929,15 @@ def train(rank: int, local_rank: int, world_size: int):
                     'rouge-L-f1': rouge_L_f1,
                 }
             elif METRIC_SETTING == MetricSetting.ASQA:
-                if USING_ROUGE_F1_AND_BERTSCORE == True:
+                if USING_ROUGE_F1_AND_BERTSCORE:
                     rouge_L_f1 = compute_ave_rouge_from_reader_results(reader_results_dic_all, return_rouge_L_f1_only=True)
                     eval_metric_results = {
                         'rouge-L-f1': rouge_L_f1,
                     }
                 else:
-                    raise NotImplementedError(f"USING_ROUGE_F1_AND_BERTSCORE == False is not inplemented here.")
+                    raise NotImplementedError(f"USING_ROUGE_F1_AND_BERTSCORE == False is not implemented here.")
             else:
-                raise NotImplementedError(f"METRIC_SETTING: {METRIC_SETTING} is not inplemented here.")
+                raise NotImplementedError(f"METRIC_SETTING: {METRIC_SETTING} is not implemented here.")
 
 
         # 在源 rank（这里是 0）创建一个列表，里面放要广播的对象；
@@ -1097,7 +1093,7 @@ def train(rank: int, local_rank: int, world_size: int):
                 all_logits_reference_dic = reference_logits_data[batch['case_id']]
                 all_logits_reference = torch.tensor([all_logits_reference_dic[passage_id] for passage_id in batch['passage_ids']], device=self_device, dtype=self_dtype)
 
-            """计算状态价值函数V(s)"""
+            # 计算状态价值函数 V(s)
             if USE_SAVED_REFERENCE_MODEL_READER_RESULTS:
                 reranker_per_action_responses = get_episode_v_responses_from_cache(reader_results_bm25_reranker_raw, batch['case_id'], CFG.train_top_k)
             else:
@@ -1128,7 +1124,7 @@ def train(rank: int, local_rank: int, world_size: int):
             if METRIC_SETTING != MetricSetting.ELI5:
                 print_with_rank_check(f'reranker_episode_v_responses: {reranker_per_action_responses}')
             
-            """然后计算价值函数作为基线"""
+            # 用价值函数作为基线
             if METRIC_SETTING in {MetricSetting.MULTIHOPQA, MetricSetting.MUSIQUE}:
                 episode_v_values = compute_reward(reranker_per_action_responses, [batch['answer']] * CFG.train_top_k, f1_lambda=CFG.f1_lambda, hit_lambda=CFG.hit_lambda, device=self_device, dtype=self_dtype)
             elif METRIC_SETTING == MetricSetting.ELI5:
@@ -1137,7 +1133,7 @@ def train(rank: int, local_rank: int, world_size: int):
             elif METRIC_SETTING == MetricSetting.AMBIGNQ:
                 episode_v_values = compute_episode_rewards_for_multi_answers(reranker_per_action_responses, batch['answers'], f1_lambda=CFG.f1_lambda, hit_lambda=CFG.hit_lambda, device=self_device, dtype=self_dtype)
             elif METRIC_SETTING == MetricSetting.ASQA:
-                if USING_ROUGE_F1_AND_BERTSCORE == True:
+                if USING_ROUGE_F1_AND_BERTSCORE:
                     # ASQA training examples have a single answer.
                     rouge_L_f1_v_values_response = rouge_metric.compute_scores(reranker_per_action_responses, batch['answers'] * CFG.train_top_k, return_rouge_L_f1_only=True, avg=False)
                     rouge_L_f1_v_values = torch.tensor(rouge_L_f1_v_values_response, device=self_device, dtype=self_dtype)
@@ -1165,7 +1161,7 @@ def train(rank: int, local_rank: int, world_size: int):
 
 
 
-            """获取不计梯度的最大概率动作(top-k)，以及计算"策略网络"中该动作对应的对数概率"""
+            # 无梯度选取 top-k 动作，并计算策略网络对应对数概率
             action_nograd, log_prob_nograd, per_action_probs_nograd = select_max_prob_action(
                 all_logits_nograd, 
                 CFG.train_top_k, 
@@ -1179,7 +1175,7 @@ def train(rank: int, local_rank: int, world_size: int):
             print_with_rank_check(f'action_probs:', per_action_probs_nograd)
             print_with_rank_check(f'per_action_log_probs_nograd:', per_action_log_probs_nograd)
 
-            """计算该动作在参考模型中对应的概率"""
+            # 计算该动作在参考模型中的概率
             log_prob_reference, per_action_probs_reference = get_action_log_prob(
                 all_logits_reference, 
                 action_nograd, 
@@ -1193,7 +1189,7 @@ def train(rank: int, local_rank: int, world_size: int):
 
 
 
-            """获取action对应的段落， 然后和query一起送入reader模型，得到模型输出的结果"""
+            # 将动作对应段落与 query 送入 reader
             action_passages = [passages[action_nograd[i]] for i in range(len(action_nograd))]
 
             if not USING_SQL:
@@ -1229,8 +1225,7 @@ def train(rank: int, local_rank: int, world_size: int):
             if METRIC_SETTING != MetricSetting.ELI5:
                 print_with_rank_check(f"episode_responses: {episode_action_responses}")
 
-            """计算episode_rewards"""
-            """避免可能出现的bug: episode_action_responses 中可能因为一些原因有None"""
+            # 计算 episode_rewards；responses 中可能含 None
             try:
                 if METRIC_SETTING in {MetricSetting.MULTIHOPQA, MetricSetting.MUSIQUE}:
                     episode_rewards = compute_reward(episode_action_responses, [batch['answer']] * CFG.train_top_k, f1_lambda=CFG.f1_lambda, hit_lambda=CFG.hit_lambda, device=self_device, dtype=self_dtype)
@@ -1240,7 +1235,7 @@ def train(rank: int, local_rank: int, world_size: int):
                 elif METRIC_SETTING == MetricSetting.AMBIGNQ:
                     episode_rewards = compute_episode_rewards_for_multi_answers(episode_action_responses, batch['answers'], f1_lambda=CFG.f1_lambda, hit_lambda=CFG.hit_lambda, device=self_device, dtype=self_dtype)
                 elif METRIC_SETTING == MetricSetting.ASQA:
-                    if USING_ROUGE_F1_AND_BERTSCORE == True:
+                    if USING_ROUGE_F1_AND_BERTSCORE:
                         rouge_L_f1_rewards_response = rouge_metric.compute_scores(episode_action_responses, batch['answers'] * CFG.train_top_k, return_rouge_L_f1_only=True, avg=False)
                         rouge_L_f1_rewards = torch.tensor(rouge_L_f1_rewards_response, device=self_device, dtype=self_dtype)
                         bertscore_rewards_response = send_to_compute_bertscores(reranker_per_action_responses, batch['answers'] * CFG.train_top_k, CFG.bertscore_server_url)
@@ -1290,7 +1285,7 @@ def train(rank: int, local_rank: int, world_size: int):
             print_with_rank_check(f"episode_rewards: {episode_rewards}", flush=True)
 
 
-            """计算广义优势估计"""
+            # 计算广义优势估计
             episode_advantages = compute_GAE(episode_rewards, episode_v_values, device=self_device, dtype=self_dtype)
 
             print_with_rank_check(f"episode_advantages: {episode_advantages}", flush=True)
@@ -1352,7 +1347,7 @@ def train(rank: int, local_rank: int, world_size: int):
 
 
 
-            """在计算梯度下，按批重新计算所有的 logits 并梯度累积，以供训练"""
+            # 带梯度按批重算 logits，用于梯度累积训练
             set_seed(step_seed)
             with torch.autocast(device_type='cuda', dtype=AMP_DTYPE, enabled=CFG.use_amp):
 
@@ -1377,13 +1372,13 @@ def train(rank: int, local_rank: int, world_size: int):
                         else:
                             chunk_logits = ddp_model.module.compute_logits(model_inputs_chunk)
                     
-                        """拼接logits, 并再计算动作和对数概率"""
+                        # 拼接 logits，再计算动作和对数概率
                         logits_for_computing = torch.cat([all_logits_nograd[:start_chunk_idx], chunk_logits, all_logits_nograd[end_chunk_idx:]], dim=0)
 
                         action, log_prob, per_action_probs = select_max_prob_action(logits_for_computing, CFG.train_top_k, return_probs=True, device=self_device)
                         per_action_log_probs = torch.log(per_action_probs)
 
-                        """计算PPO的目标函数"""
+                        # 计算 PPO 目标函数
                         # 计算该动作在两个策略模型中的比率ratio
                         # episode_ratios = per_action_probs / per_action_probs_reference
                         # 用对数概率计算，避免数值稳定性问题

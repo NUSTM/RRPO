@@ -1,3 +1,6 @@
+# -*- coding: utf-8 -*-
+"""通用工具：随机种子、日志重定向、模型参数与结果存取。"""
+
 import torch
 import torch.nn as nn
 

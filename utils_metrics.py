@@ -1,3 +1,6 @@
+# -*- coding: utf-8 -*-
+"""文本归一化与评测指标：EM、F1、ROUGE。"""
+
 import torch
 
 from collections import Counter

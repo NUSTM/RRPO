@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+"""Reranking 训练中的采样、奖励与评测辅助函数。"""
+
 import torch
 import random
 from heapq import nlargest
